@@ -1,0 +1,125 @@
+{
+  "name": "cursor-auto-retry",
+  "displayName": "Cursor Auto Retry",
+  "description": "自动检测 Cursor Agent 出现 'taking longer than expected' 并自动重试上一条消息",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "keywords": ["cursor", "ai", "retry", "agent", "taking longer"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "cursorAutoRetry.interceptChatSubmit",
+        "title": "Cursor Auto Retry: 提交并监控（内部使用）",
+        "category": "Cursor Auto Retry"
+      },
+      {
+        "command": "cursorAutoRetry.enable",
+        "title": "Cursor Auto Retry: 启用自动检测",
+        "category": "Cursor Auto Retry"
+      },
+      {
+        "command": "cursorAutoRetry.disable",
+        "title": "Cursor Auto Retry: 禁用自动检测",
+        "category": "Cursor Auto Retry"
+      },
+      {
+        "command": "cursorAutoRetry.retryNow",
+        "title": "Cursor Auto Retry: 立即重试上一条消息",
+        "category": "Cursor Auto Retry"
+      },
+      {
+        "command": "cursorAutoRetry.showMenu",
+        "title": "Cursor Auto Retry: 显示菜单",
+        "category": "Cursor Auto Retry"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "cursorAutoRetry.retryNow",
+        "key": "ctrl+shift+r",
+        "mac": "cmd+shift+r",
+        "when": "!inQuickOpen"
+      }
+    ],
+    "configuration": {
+      "title": "Cursor Auto Retry",
+      "properties": {
+        "cursorAutoRetry.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否启用自动重试监控"
+        },
+        "cursorAutoRetry.timeoutSeconds": {
+          "type": "number",
+          "default": 90,
+          "minimum": 30,
+          "maximum": 300,
+          "description": "超时秒数：超过此时间未收到响应则触发自动重试（默认 90 秒）"
+        },
+        "cursorAutoRetry.maxRetries": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "description": "最大重试次数"
+        },
+        "cursorAutoRetry.retryDelay": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 500,
+          "maximum": 10000,
+          "description": "重试前等待毫秒数（默认 2000ms）"
+        },
+        "cursorAutoRetry.autoOpenNewChat": {
+          "type": "boolean",
+          "default": false,
+          "description": "重试时是否自动开启新的 Agent 对话框"
+        },
+        "cursorAutoRetry.showNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否显示重试通知"
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "cursorAutoRetry.retryNow"
+        },
+        {
+          "command": "cursorAutoRetry.enable"
+        },
+        {
+          "command": "cursorAutoRetry.disable"
+        },
+        {
+          "command": "cursorAutoRetry.showMenu"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "webpack",
+    "watch": "webpack --watch",
+    "package": "webpack --mode production --devtool hidden-source-map",
+    "lint": "eslint src"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "ts-loader": "^9.4.0",
+    "typescript": "^5.3.0",
+    "webpack": "^5.89.0",
+    "webpack-cli": "^5.1.0"
+  }
+}
