@@ -4,54 +4,54 @@ import { promisify } from 'util';
 const execAsync = promisify(exec);
 
 /**
- * 通过 osascript 检测 Cursor 窗口中是否出现特定文字
- * 需要在 系统偏好设置 → 隐私与安全 → 辅助功能 中授权 Cursor
+ * 通过 osascript 遍历 Cursor 窗口所有 static text 元素，检测是否包含指定文字
+ * 使用 heredoc 避免引号转义问题
  */
 export async function detectTextInCursorWindow(text: string): Promise<boolean> {
   const script = `
-    tell application "System Events"
-      if not (exists process "Cursor") then return "no_process"
-      tell process "Cursor"
-        try
-          set allText to entire contents
-          if allText contains "${text}" then
-            return "found"
-          else
-            return "not_found"
-          end if
-        on error
-          return "error"
-        end try
-      end tell
+tell application "System Events"
+  if not (exists process "Cursor") then return false
+  tell process "Cursor"
+    tell window 1
+      try
+        set allVals to value of every static text
+        repeat with v in allVals
+          try
+            if v contains "${text.replace(/"/g, '\\"')}" then return true
+          end try
+        end repeat
+      end try
+      return false
     end tell
-  `;
+  end tell
+end tell
+`;
   try {
-    const { stdout } = await execAsync(`osascript -e '${script}'`);
-    return stdout.trim() === 'found';
+    const { stdout } = await execAsync(`osascript << 'OSASCRIPT_EOF'\n${script}\nOSASCRIPT_EOF`);
+    return stdout.trim() === 'true';
   } catch {
     return false;
   }
 }
 
 /**
- * 读取 Cursor Chat 输入框当前内容
+ * 读取 Cursor Chat 输入框当前内容（读取 focused 元素的 value）
  */
 export async function readChatInputContent(): Promise<string> {
-  // 方案1：读取当前聚焦元素的内容
   const script = `
-    tell application "System Events"
-      tell process "Cursor"
-        try
-          set focusedEl to focused UI element
-          return value of focusedEl
-        on error
-          return ""
-        end try
-      end tell
-    end tell
-  `;
+tell application "System Events"
+  tell process "Cursor"
+    try
+      set focusedEl to focused UI element
+      return value of focusedEl
+    on error
+      return ""
+    end try
+  end tell
+end tell
+`;
   try {
-    const { stdout } = await execAsync(`osascript -e '${script}'`);
+    const { stdout } = await execAsync(`osascript << 'OSASCRIPT_EOF'\n${script}\nOSASCRIPT_EOF`);
     return stdout.trim();
   } catch {
     return '';
