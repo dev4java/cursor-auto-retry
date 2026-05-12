@@ -1,38 +1,21 @@
 import * as vscode from 'vscode';
 import {
-  detectTextInCursorWindow,
   clickStopButton,
   typeInChatInput,
   pressEnterInChat,
-  checkAccessibilityPermission,
 } from './accessibility';
 
-// Cursor 中超时时出现的关键文字（可能有多个变体）
-const TIMEOUT_SIGNALS = [
-  'Taking longer than expected',
-  'taking longer than expected',
-  'This is taking longer',
-  'Request timed out',
-  'Planning next moves',
-  'planning next moves',
-];
-
 export class AutoDetector implements vscode.Disposable {
-  private pollTimer: NodeJS.Timeout | null = null;
-  private confirmTimer: NodeJS.Timeout | null = null; // 10秒确认计时器
+  private retryTimer: NodeJS.Timeout | null = null;
   private lastMessage: string = '';
   private retryCount: number = 0;
   private isRetrying: boolean = false;
-  private hasPermission: boolean = false;
-  private detectedAt: number | null = null; // 首次检测到超时信号的时间戳
+  private enabled: boolean = true;
 
   private readonly _onDetected = new vscode.EventEmitter<void>();
   private readonly _onRetryComplete = new vscode.EventEmitter<boolean>();
   readonly onDetected = this._onDetected.event;
   readonly onRetryComplete = this._onRetryComplete.event;
-
-  // 检测到信号后等待多少秒再触发重试（防误判）
-  private readonly CONFIRM_SECONDS = 10;
 
   constructor(
     private getTimeoutMs: () => number,
@@ -40,145 +23,73 @@ export class AutoDetector implements vscode.Disposable {
     private showNotifications: () => boolean
   ) {}
 
-  /**
-   * 启动后台轮询检测
-   */
   start(): void {
-    this.hasPermission = checkAccessibilityPermission();
-
-    if (!this.hasPermission) {
-      vscode.window
-        .showWarningMessage(
-          'Cursor Auto Retry 需要辅助功能权限才能自动检测。请在 系统设置 → 隐私与安全 → 辅助功能 中授权 Cursor。',
-          '打开系统设置'
-        )
-        .then((choice) => {
-          if (choice === '打开系统设置') {
-            vscode.commands.executeCommand(
-              'vscode.open',
-              vscode.Uri.parse(
-                'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
-              )
-            );
-          }
-        });
+    this.enabled = true;
+    // 如果有待重试的消息，重启计时器
+    if (this.lastMessage) {
+      this.scheduleRetry();
     }
-
-    this.schedulePoll();
   }
 
-  /**
-   * 停止后台轮询
-   */
   stop(): void {
-    if (this.pollTimer) {
-      clearTimeout(this.pollTimer);
-      this.pollTimer = null;
-    }
-    this.cancelConfirmTimer();
+    this.enabled = false;
+    this.clearTimer();
   }
 
   /**
-   * 更新当前正在等待响应的消息内容
+   * 用户发出新消息时调用：记录消息并启动超时计时器
    */
   setCurrentMessage(msg: string): void {
     this.lastMessage = msg;
     this.retryCount = 0;
+    this.isRetrying = false;
+    if (this.enabled) {
+      this.scheduleRetry();
+    }
   }
 
   /**
-   * 通知已收到响应（重置状态）
+   * Cursor 正常响应后调用：重置状态，取消计时器
    */
   clearCurrentMessage(): void {
     this.lastMessage = '';
     this.retryCount = 0;
     this.isRetrying = false;
-    this.detectedAt = null;
-    this.cancelConfirmTimer();
+    this.clearTimer();
   }
 
-  private schedulePoll(): void {
-    // 每 3 秒扫描一次（检测更及时）
-    this.pollTimer = setTimeout(async () => {
-      await this.poll();
-      this.schedulePoll();
-    }, 3000);
-  }
-
-  private async poll(): Promise<void> {
-    if (this.isRetrying) {
-      return;
-    }
-
-    // 检测 Cursor 窗口是否出现超时文字
-    let signalFound = false;
-    for (const signal of TIMEOUT_SIGNALS) {
-      const detected = await detectTextInCursorWindow(signal);
-      if (detected) {
-        signalFound = true;
-        console.log(`[CursorAutoRetry] 检测到超时信号: "${signal}"`);
-        break;
-      }
-    }
-
-    if (signalFound) {
-      if (this.detectedAt === null) {
-        // 第一次检测到，记录时间，启动确认计时器
-        this.detectedAt = Date.now();
-        console.log(`[CursorAutoRetry] 首次检测到，等待 ${this.CONFIRM_SECONDS}s 确认...`);
-        this.startConfirmTimer();
-      }
-      // 否则继续等待确认计时器触发
-    } else {
-      // 信号消失（Cursor 自己恢复了），取消确认计时器
-      if (this.detectedAt !== null) {
-        console.log('[CursorAutoRetry] 超时信号消失，已自动恢复，取消重试');
-        this.detectedAt = null;
-        this.cancelConfirmTimer();
-      }
-    }
-  }
-
-  /**
-   * 启动 10 秒确认计时器
-   * 如果信号持续存在 10 秒，则触发自动重试
-   */
-  private startConfirmTimer(): void {
-    this.cancelConfirmTimer();
-    this.confirmTimer = setTimeout(async () => {
-      // 二次确认：信号还在吗？
-      let stillPresent = false;
-      for (const signal of TIMEOUT_SIGNALS) {
-        if (await detectTextInCursorWindow(signal)) {
-          stillPresent = true;
-          break;
-        }
-      }
-
-      if (stillPresent && !this.isRetrying) {
-        console.log(`[CursorAutoRetry] 信号持续 ${this.CONFIRM_SECONDS}s，触发自动重试`);
+  private scheduleRetry(): void {
+    this.clearTimer();
+    const timeoutMs = this.getTimeoutMs();
+    this.retryTimer = setTimeout(async () => {
+      if (!this.isRetrying && this.lastMessage && this.enabled) {
         this._onDetected.fire();
-        this.detectedAt = null;
         await this.triggerAutoRetry();
-      } else {
-        this.detectedAt = null;
       }
-    }, this.CONFIRM_SECONDS * 1000);
+    }, timeoutMs);
   }
 
-  private cancelConfirmTimer(): void {
-    if (this.confirmTimer) {
-      clearTimeout(this.confirmTimer);
-      this.confirmTimer = null;
+  private clearTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
     }
   }
 
-  /**
-   * 执行自动重试
-   */
   async triggerAutoRetry(): Promise<void> {
     if (!this.lastMessage) {
-      return;
+      // 没有记录到消息，让用户手动输入
+      const input = await vscode.window.showInputBox({
+        title: 'Cursor Auto Retry：手动重试',
+        prompt: '请输入要重发的消息内容',
+        placeHolder: '粘贴或输入上一条发送的消息...',
+        ignoreFocusOut: true,
+      });
+      if (!input?.trim()) {
+        return;
+      }
+      this.lastMessage = input.trim();
+      this.retryCount = 0;
     }
 
     if (this.retryCount >= this.getMaxRetries()) {
@@ -196,33 +107,31 @@ export class AutoDetector implements vscode.Disposable {
 
     if (this.showNotifications()) {
       vscode.window.showInformationMessage(
-        `Cursor Auto Retry: 检测到 "taking longer than expected"，正在自动重试 (第 ${this.retryCount} 次)...`
+        `Cursor Auto Retry: 超时未响应，正在自动重试 (第 ${this.retryCount} 次)...`
       );
     }
 
     try {
-      // Step 1: 停止当前生成（按 Escape）
+      // Step 1: 停止当前生成（Escape）
       await clickStopButton();
       await sleep(800);
 
-      // Step 2: 激活 Cursor 并聚焦 Chat 输入框
+      // Step 2: 激活并聚焦 Chat 输入框
       const focused = await this.focusChatViaVSCode();
       await sleep(600);
 
       if (!focused) {
-        // 如果 VSCode 命令失败，尝试用 osascript 激活
-        await typeInChatInput(''); // 只激活窗口
+        await typeInChatInput('');
         await sleep(500);
       }
 
-      // Step 3: 清空输入框内容（Cmd+A 全选 + Delete）
+      // Step 3: 清空输入框（Cmd+A + Delete）
       await clearInputField();
       await sleep(300);
 
-      // Step 4: 输入上一条消息
+      // Step 4: 输入上一条消息（失败则走剪贴板粘贴）
       const typed = await typeInChatInput(this.lastMessage);
       if (!typed) {
-        // fallback: 写剪贴板后粘贴
         await vscode.env.clipboard.writeText(this.lastMessage);
         await sleep(200);
         await pasteFromClipboard();
@@ -230,11 +139,16 @@ export class AutoDetector implements vscode.Disposable {
 
       await sleep(500);
 
-      // Step 5: 按 Enter 发送
+      // Step 5: 回车发送
       await pressEnterInChat();
 
       this.isRetrying = false;
       this._onRetryComplete.fire(true);
+
+      // 重试后重新启动计时器，防止再次卡住
+      if (this.enabled) {
+        this.scheduleRetry();
+      }
     } catch (err) {
       console.error('[CursorAutoRetry] 自动重试失败:', err);
       this.isRetrying = false;
@@ -256,13 +170,13 @@ export class AutoDetector implements vscode.Disposable {
       try {
         await vscode.commands.executeCommand(cmd);
         return true;
-      } catch { /* next */ }
+      } catch { /* try next */ }
     }
     return false;
   }
 
   dispose(): void {
-    this.stop(); // stop() 内部已调用 cancelConfirmTimer
+    this.stop();
     this._onDetected.dispose();
     this._onRetryComplete.dispose();
   }

@@ -20,22 +20,21 @@ export function activate(context: vscode.ExtensionContext): void {
   statusBar = new StatusBarManager();
   detector = new AutoDetector(getTimeoutMs, getMaxRetries, showNotifications);
 
-  // 监听检测到超时事件 → 更新状态栏
   detector.onDetected(() => statusBar.update(MonitorState.Retrying, null));
   detector.onRetryComplete(() => statusBar.update(MonitorState.Waiting, null));
 
-  // ─── 关键：拦截 Chat 的 Enter 键，自动记录消息 ────────────────
-  // 覆盖 Cursor Chat 提交命令，在提交前静默捕获输入内容
+  // ─── 拦截 Chat 提交，记录消息并启动超时计时器 ─────────────────
   context.subscriptions.push(
     vscode.commands.registerCommand('cursorAutoRetry.interceptChatSubmit', async () => {
-      // 1. 先读取当前 Chat 输入框内容
+      // 读取当前输入框内容并记录（用于超时后重试）
       const content = await readChatInputContent();
       if (content?.trim()) {
         detector.setCurrentMessage(content.trim());
-        console.log(`[CursorAutoRetry] 已记录消息: "${content.substring(0, 50)}..."`);
+        statusBar.update(MonitorState.Waiting, null);
+        console.log(`[CursorAutoRetry] 已记录消息，开始计时: "${content.substring(0, 50)}..."`);
       }
 
-      // 2. 执行原始提交命令
+      // 执行原始提交命令
       const submitCommands = [
         'cursor.chat.submitMessage',
         'workbench.action.chat.submit',
@@ -44,26 +43,25 @@ export function activate(context: vscode.ExtensionContext): void {
       for (const cmd of submitCommands) {
         try {
           await vscode.commands.executeCommand(cmd);
-          statusBar.update(MonitorState.Waiting, null);
           return;
         } catch { /* try next */ }
       }
     })
   );
 
-  // ─── 手动触发重试（以防自动检测遗漏）────────────────────────
+  // ─── 手动立即重试 ─────────────────────────────────────────────
   context.subscriptions.push(
     vscode.commands.registerCommand('cursorAutoRetry.retryNow', async () => {
       await detector.triggerAutoRetry();
     })
   );
 
-  // ─── 启用 / 禁用 ──────────────────────────────────────────
+  // ─── 启用 / 禁用 ──────────────────────────────────────────────
   context.subscriptions.push(
     vscode.commands.registerCommand('cursorAutoRetry.enable', () => {
       detector.start();
       statusBar.update(MonitorState.Idle, null);
-      vscode.window.showInformationMessage('Cursor Auto Retry: 自动检测已启用');
+      vscode.window.showInformationMessage('Cursor Auto Retry: 自动重试已启用');
     })
   );
 
@@ -71,11 +69,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('cursorAutoRetry.disable', () => {
       detector.stop();
       statusBar.update(MonitorState.Disabled, null);
-      vscode.window.showInformationMessage('Cursor Auto Retry: 自动检测已禁用');
+      vscode.window.showInformationMessage('Cursor Auto Retry: 自动重试已禁用');
     })
   );
 
-  // ─── 状态栏菜单 ───────────────────────────────────────────
+  // ─── 状态栏菜单 ───────────────────────────────────────────────
   context.subscriptions.push(
     vscode.commands.registerCommand('cursorAutoRetry.showMenu', async () => {
       const items: vscode.QuickPickItem[] = [
@@ -84,10 +82,10 @@ export function activate(context: vscode.ExtensionContext): void {
           description: '无需等待超时，立即执行重试',
         },
         {
-          label: '$(check) 启用自动检测',
+          label: '$(check) 启用自动重试',
         },
         {
-          label: '$(circle-slash) 禁用自动检测',
+          label: '$(circle-slash) 禁用自动重试',
         },
         { label: '', kind: vscode.QuickPickItemKind.Separator },
         {
@@ -114,7 +112,7 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  // 配置变更
+  // ─── 配置变更 ─────────────────────────────────────────────────
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('cursorAutoRetry')) return;
@@ -131,7 +129,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(detector, statusBar);
 
-  // 启动自动检测
   const enabled = vscode.workspace.getConfiguration('cursorAutoRetry').get<boolean>('enabled', true);
   if (enabled) {
     detector.start();
@@ -142,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const timeoutSecs = vscode.workspace.getConfiguration('cursorAutoRetry').get<number>('timeoutSeconds', 90);
   vscode.window.showInformationMessage(
-    `Cursor Auto Retry 已启动 🛡️  每 5 秒自动扫描，超时阈值 ${timeoutSecs}s`
+    `Cursor Auto Retry 已启动，超时阈值 ${timeoutSecs}s`
   );
 }
 

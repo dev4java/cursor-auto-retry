@@ -44,6 +44,16 @@
         "key": "ctrl+shift+r",
         "mac": "cmd+shift+r",
         "when": "!inQuickOpen"
+      },
+      {
+        "command": "cursorAutoRetry.interceptChatSubmit",
+        "key": "enter",
+        "when": "inChatInput && !inComposition"
+      },
+      {
+        "command": "cursorAutoRetry.interceptChatSubmit",
+        "key": "enter",
+        "when": "cursorChatInputFocused && !inComposition"
       }
     ],
     "configuration": {
