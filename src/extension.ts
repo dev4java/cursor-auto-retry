@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { AutoDetector } from './autoDetector';
 import { StatusBarManager } from './statusBar';
 import { MonitorState } from './types';
-import { readChatInputContent } from './accessibility';
+import { readChatInputContent, pressEnterInChat as pressEnter } from './accessibility';
 
 let detector: AutoDetector;
 let statusBar: StatusBarManager;
@@ -23,18 +23,26 @@ export function activate(context: vscode.ExtensionContext): void {
   detector.onDetected(() => statusBar.update(MonitorState.Retrying, null));
   detector.onRetryComplete(() => statusBar.update(MonitorState.Waiting, null));
 
-  // ─── 拦截 Chat 提交，记录消息并启动超时计时器 ─────────────────
+  // ─── Cmd+Shift+Enter：读取输入框内容、启动计时器、提交消息 ────
   context.subscriptions.push(
-    vscode.commands.registerCommand('cursorAutoRetry.interceptChatSubmit', async () => {
-      // 读取当前输入框内容并记录（用于超时后重试）
+    vscode.commands.registerCommand('cursorAutoRetry.sendAndMonitor', async () => {
+      // 读取 Chat 输入框当前内容
       const content = await readChatInputContent();
+
       if (content?.trim()) {
         detector.setCurrentMessage(content.trim());
         statusBar.update(MonitorState.Waiting, null);
         console.log(`[CursorAutoRetry] 已记录消息，开始计时: "${content.substring(0, 50)}..."`);
+      } else {
+        // 读不到内容时，提示用户确认是否继续
+        const go = await vscode.window.showWarningMessage(
+          'Cursor Auto Retry 未能读取输入框内容（可能需要辅助功能权限），是否仍然发送？',
+          '发送', '取消'
+        );
+        if (go !== '发送') return;
       }
 
-      // 执行原始提交命令
+      // 提交消息（依次尝试 Cursor 内部命令）
       const submitCommands = [
         'cursor.chat.submitMessage',
         'workbench.action.chat.submit',
@@ -46,6 +54,9 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         } catch { /* try next */ }
       }
+
+      // 所有命令都失败时，用 Enter 键兜底
+      await pressEnter();
     })
   );
 

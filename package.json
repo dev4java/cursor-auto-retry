@@ -13,8 +13,8 @@
   "contributes": {
     "commands": [
       {
-        "command": "cursorAutoRetry.interceptChatSubmit",
-        "title": "Cursor Auto Retry: 提交并监控（内部使用）",
+        "command": "cursorAutoRetry.sendAndMonitor",
+        "title": "Cursor Auto Retry: 发送并监控（Cmd+Shift+Enter）",
         "category": "Cursor Auto Retry"
       },
       {
@@ -46,14 +46,10 @@
         "when": "!inQuickOpen"
       },
       {
-        "command": "cursorAutoRetry.interceptChatSubmit",
-        "key": "enter",
-        "when": "inChatInput && !inComposition"
-      },
-      {
-        "command": "cursorAutoRetry.interceptChatSubmit",
-        "key": "enter",
-        "when": "cursorChatInputFocused && !inComposition"
+        "command": "cursorAutoRetry.sendAndMonitor",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "when": "!inQuickOpen"
       }
     ],
     "configuration": {
